@@ -20,8 +20,9 @@ worktree for now.
 This fork is for exploration. The code here should stay minimal: we prefer to
 maintain setup, customization and UI in mods (per person) and leave core to
 upstream. Facts below were checked by reading this checkout and the sibling
-`herdr-app` checkout; nobody has run the two-Mac/one-EC2 setup yet. The first
-step is a smoke test, not code (see Trial and finish line).
+`herdr-app` checkout, and by a first two-client smoke test on one core. Two
+v1 requirements came out of that test: independent scroll for full-screen
+TUIs and a stable shared terminal width (see Trial and finish line).
 
 ## Decision
 
@@ -55,7 +56,8 @@ Shared, for spaces on the EC2 core:
 
 - spaces (name, folder, order), tabs, and each tab's layout tree (splits,
   pane sizes/options, terminal and mod block addresses)
-- terminal processes: PTY, screen, scrollback and program state
+- terminal processes: PTY, screen, scrollback and program state, including
+  the one PTY grid size (cols×rows) a terminal runs with
 - files and git worktree on the shared server
 - agent seen and pin state: the app writes these as terminal labels
   (`herdr.seen`, `herdr.pinned`), so when one person looks at a finished
@@ -81,13 +83,24 @@ latency. There is no per-person input buffer and no identity on screen.
   (interleaved characters, shared Backspace/Enter). Treat it as turn-taking:
   don't type while someone else is typing. This is a convention, not a
   blocker; a presence indicator can help later.
-- Whoever typed/focused/resized last becomes the terminal's size leader, so
-  teammates with different window sizes/zoom can make the shared grid switch.
-  Known ergonomics risk to watch.
-- Scrolling is local only in normal scrollback. In a full-screen TUI (alt
-  screen or mouse tracking, e.g. an agent CLI), scroll is sent as keys or
-  mouse-wheel input to the shared program, so one person scrolling affects
-  everyone.
+- **Required: stable shared width.** There is one shared PTY grid, so all
+  viewers must agree on its cols×rows. Today the latest attach/focus/click/
+  type claims it, and a local layout change (opening Files/Changes) can
+  resize it for everyone; a non-leader whose pane is narrower clips the
+  wider grid under its panel. Required v1 behavior: a stable shared grid
+  chosen deliberately (first viewer or explicit shared size); local pane or
+  Files/Changes changes adjust only that viewer's pixels; every viewer
+  renders the whole grid scaled/letterboxed to fit, never clipped. No
+  implicit claim on focus, typing, attach or local layout changes.
+- **Required: independent scroll.** Normal scrollback already scrolls
+  locally per viewer. In a full-screen TUI (alt screen or mouse tracking,
+  e.g. an agent CLI), the current app sends arrow or mouse-wheel bytes to
+  the shared program, so all viewers follow each other's scroll exactly.
+  Required v1 behavior: each viewer keeps its own local history/review
+  viewport for full-screen content; scrolling moves only that viewport and
+  sends nothing to the PTY; at the bottom the view is live again, and
+  typing/clicks still go to the live program. This is a v1 requirement, not
+  an accepted ergonomics cost.
 - Structural edits (new/close/rename/move tab, split, pane resize) are
   shared. Closing a tab/pane ends its terminals for everyone. Concurrent
   structural edits are CAS, not merged: one screen gets "Layout changed
@@ -140,9 +153,15 @@ security under one Unix account.
 
 ### What, if anything, goes in core: v1 alpha
 
-v1 alpha needs **no fork code**: it is a deployment recipe (EC2 core,
-machine add, worktrees, agents/templates, git identity) plus per-person mods
-and conventions above.
+v1 alpha needs **no core fork code** (core stays upstream), but it is no
+longer a no-code alpha: the app fork needs two client changes for the v1
+requirements above — local full-screen history/review scrolling, and a
+stable shared grid rendered fit-to-pane (never clipped, no implicit resizing
+from local panes or focus). Deployment remains the recipe (EC2 core, machine
+add, worktrees, agents/templates, git identity) plus per-person mods and
+conventions above. A mod that polls terminal rows into a local transcript
+could prototype independent reading sooner, but it is an extra approximate
+pane, not true scrollback in the terminal, so it does not satisfy v1.
 
 **Postponed from v1:** seeing who sent what in a shared session. The
 handover listed it as a requirement, but v1 deliberately leaves it out (no
@@ -168,21 +187,29 @@ layouts) belongs in personal copies of shipped mods or new mods.
 
 ### Trial and finish line
 
-- **First step, before any code or mod work**: smoke-test two Macs attached to
-  one EC2 core (shared spaces/tabs, layout sync and conflicts, terminal
-  sharing, TUI scroll, size leader, seen/pins, notifications). Everything in
-  this ADR is from reading code until that runs.
+- **First smoke test (done)**: two computers attached to one core. Live
+  typing works as expected; switching tabs is independent; normal scrollback
+  is independent. Blockers found: scrolling a full-screen TUI is shared
+  (viewers follow each other exactly), and the shared width follows the last
+  interaction/panel change (opening Files/Changes shrinks it for everyone; a
+  wider leader's grid clips in a narrower pane). These are the two v1
+  requirements above.
+- **Next step**: implement those two app-fork changes, then re-run the
+  two-client smoke test (including Claude Code/other TUI scroll, Files/
+  Changes open on one side, differing window sizes, layout conflicts,
+  seen/pins, notifications) before starting the two-week trial.
 - **Finish line**: two people, one real feature, two weeks; then decide from
   observed friction whether to continue, adjust, or stop.
 
 ## Consequences
 
-- Almost no maintained fork code: core stays upstream, each teammate
-  customizes via mods and layouts.
-- Shared sessions behave as a live shared terminal (tmux/Zellij-style):
-  good for reading, reviewing and taking turns; simultaneous typing and
-  shared scroll in TUIs are accepted social/UX costs, not data corruption.
-- Multiple screens can keep independent focus, zoom, scrollback and mod UIs
+- No core fork code: core stays upstream. The app fork carries the local
+  full-screen scrollback/review mode and the stable shared grid/fit-to-pane
+  changes; each teammate still customizes via mods and layouts.
+- Shared sessions behave as a live shared terminal (tmux/Zellij-style) for
+  input and program state: good for reading, reviewing and taking turns;
+  simultaneous typing remains a social/UX cost, not data corruption.
+- Multiple screens can keep independent focus, zoom, scroll and mod UIs
   over one shared worktree and live processes.
 - Structural layout edits, files, seen/pin labels and notifications are
   shared state with last-writer-wins/CAS semantics; no co-editing CRDT is
@@ -201,9 +228,16 @@ layouts) belongs in personal copies of shipped mods or new mods.
 - Upstreaming a hosted collaboration feature into core/app: rejected for v1;
   shared core + existing machine/layout sync already cover it, and core stays
   small.
+- Mod-only transcript polling as the scroll answer: useful prototype, but an
+  extra approximate pane, not true per-viewer scrollback; rejected as v1
+  scope.
 
 ## Open questions
 
+- What sets the stable shared grid size: first viewer until an explicit
+  change, an explicit shared-size setting/action, or the minimum of attached
+  panes (everyone fits unscaled, but Files/Changes changes reflow everyone)?
+  Lean: first viewer / explicit shared size for alpha.
 - Where does the person → git name/email roster live (server config vs Mac
   git config passed at terminal creation)?
 - How is the shared EC2 machine presented in the UI (later `+` dropdown vs
