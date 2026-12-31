@@ -14,3 +14,4 @@ See `0000-template.md`.
 ## Index
 
 - [0001: Shared team sessions on herdr-core](0001-shared-team-sessions.md)
+- [0002: Two-person test and dogfooding environment](0002-two-person-test-environment.md)
